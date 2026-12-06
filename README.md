@@ -17,6 +17,7 @@ Works on macOS (Apple silicon and Intel) and Linux (x64, arm64).
 
 ## How the formulas get here
 
-Nobody edits `Formula/` by hand. When a tool is released, its repository sends a `repository_dispatch` event, and
-[`.github/workflows`](.github/workflows) writes the formula from the checksums of the release, runs `brew install`
+Nobody edits `Formula/` by hand. Every 30 minutes
+[`.github/workflows`](.github/workflows) looks at the latest release of
+[krm-demo/th-tool-native](https://github.com/krm-demo/th-tool-native) (the native binaries). When it is newer, it writes the formula from the checksums of the release, runs `brew install`
 and `brew test` on macOS and Linux, and commits the formula only if they pass.
