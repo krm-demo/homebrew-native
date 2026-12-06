@@ -25,6 +25,9 @@ Nobody edits `Formula/` by hand. Every 30 minutes
 [krm-demo/th-tool-native](https://github.com/krm-demo/th-tool-native) (the native binaries). When it is newer, it writes the formula from the checksums of the release, runs `brew install`
 and `brew test` on macOS and Linux, and commits the formula only if they pass.
 
+After publishing, the workflow creates a release `th-tool-<version>` here, with what was tested and the run:
+**Watch → Custom → Releases** on this repository to get an e-mail for every version that reaches this channel.
+
 ## th-tool itself
 
 What th-tool does, its commands, templates and examples, and the JVM version through JBang:
