@@ -1,0 +1,91 @@
+# Publishes the formula of th-tool for a release of krm-demo/core-utils:
+# - core-utils sends repository_dispatch "th-tool-release" with {"version": "..."} once the native archives are
+#   attached to its GitHub release (they are built from the jars on Maven Central);
+# - by hand: Actions → th-tool → Run workflow, with the version.
+# The formula is committed only after "brew install" and "brew test" pass on macOS (arm64, x64) and Linux (x64).
+name: th-tool
+
+on:
+  repository_dispatch:
+    types: [th-tool-release]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "a release of krm-demo/core-utils with native archives, like 21.37.1"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: th-tool
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version || github.event.client_payload.version }}
+
+jobs:
+  formula:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Formula/th-tool.rb
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version: '$VERSION'" >&2; exit 1; }
+          gh release download "$VERSION" --repo krm-demo/core-utils --pattern "th-tool-$VERSION-checksums.txt" --dir build
+          scripts/th-tool-formula.sh "$VERSION" "build/th-tool-$VERSION-checksums.txt" > Formula/th-tool.rb
+          cat Formula/th-tool.rb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: formula
+          path: Formula/th-tool.rb
+
+  test:
+    needs: formula
+    name: test ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel, ubuntu-latest]
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: formula
+      - name: brew install, brew test
+        run: |
+          set -euo pipefail
+          [ "$RUNNER_OS" = Linux ] && eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          # a local tap with the new formula: the same "brew install <tap>/th-tool" as users do
+          brew tap-new --no-git krm-demo/check
+          cp th-tool.rb "$(brew --repository krm-demo/check)/Formula/"
+          brew install krm-demo/check/th-tool
+          brew test krm-demo/check/th-tool
+          th-tool --version
+          th-tool --version | head -1 | grep -F "th-tool $VERSION (native binary"
+
+  commit:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: formula
+          path: Formula
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/th-tool.rb
+          if git diff --cached --quiet; then echo "Formula/th-tool.rb is already $VERSION"; exit 0; fi
+          git commit -m "th-tool $VERSION"
+          git push
+          echo "### th-tool $VERSION: brew install krm-demo/native/th-tool" >> "$GITHUB_STEP_SUMMARY"
