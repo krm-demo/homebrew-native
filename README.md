@@ -1,5 +1,7 @@
 # krm-demo/homebrew-native
 
+[th-tool docs](https://github.com/krm-demo/core-utils/tree/main/th-tool#readme) · [core-utils](https://github.com/krm-demo/core-utils) · [th-tool-native](https://github.com/krm-demo/th-tool-native) · **homebrew-native** · [scoop-native](https://github.com/krm-demo/scoop-native) · [linux-native](https://github.com/krm-demo/linux-native)
+
 A [Homebrew](https://brew.sh) tap with native command-line tools of [krm-demo](https://github.com/krm-demo):
 single binaries made by [GraalVM native-image](https://www.graalvm.org/latest/reference-manual/native-image/),
 no Java needed.
@@ -12,6 +14,7 @@ Works on macOS (Apple silicon and Intel) and Linux (x64, arm64).
 
 ## Other channels
 
+- every system, and how the binaries are built and checked: [krm-demo/th-tool-native](https://github.com/krm-demo/th-tool-native) (`install.sh`, archives)
 - Windows: [krm-demo/scoop-native](https://github.com/krm-demo/scoop-native) (`scoop install`)
 - Ubuntu, RHEL 9, Amazon Linux 2023: [krm-demo/linux-native](https://github.com/krm-demo/linux-native) (`apt`, `dnf`)
 
@@ -21,3 +24,9 @@ Nobody edits `Formula/` by hand. Every 30 minutes
 [`.github/workflows`](.github/workflows) looks at the latest release of
 [krm-demo/th-tool-native](https://github.com/krm-demo/th-tool-native) (the native binaries). When it is newer, it writes the formula from the checksums of the release, runs `brew install`
 and `brew test` on macOS and Linux, and commits the formula only if they pass.
+
+## th-tool itself
+
+What th-tool does, its commands, templates and examples, and the JVM version through JBang:
+[krm-demo/core-utils → th-tool](https://github.com/krm-demo/core-utils/tree/main/th-tool#readme). Its sources and
+issues are there too.
