@@ -1,0 +1,16 @@
+{
+  "repository": "krm-demo/homebrew-native",
+  "version": "21.64.1",
+  "runner": "macos-latest",
+  "arch": "arm64",
+  "macos": "macOS 14.4.1",
+  "archive": "th-tool-21.64.1-macos-arm64.tar.gz",
+  "archive_sha256": "98077c152ba67b4cc679d799f6e7f9760f599ec357acbd1cacbf38e5e2b12e90",
+  "built": {
+    "th-tool.rb": "4bf4cc0c444e17ab1a1209c8c4add84eada91c7f97bcdf058ffdeb59c9dec42d"
+  },
+  "result": "pass",
+  "time": "2026-12-30T02:03:42Z",
+  "scripts": "67cfb6f2048ea2dc6655ad906ff2dea631bf808f",
+  "by": "scripts/local-test.sh"
+}
