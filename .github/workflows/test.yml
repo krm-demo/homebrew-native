@@ -1,0 +1,34 @@
+# The tests of one system before publishing (scripts/test-formula.sh), called by th-tool.yml: once for every system,
+# then once more for the systems whose job got no GitHub runner (core-utils#282). The formula comes from the artifact
+# of the calling run.
+name: test
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: formula
+          path: build
+      - name: brew install, brew test
+        env:
+          VERSION: ${{ inputs.version }}
+        run: scripts/test-formula.sh "$VERSION" build/th-tool.rb

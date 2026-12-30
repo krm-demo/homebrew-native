@@ -3,9 +3,14 @@
 # - every 30 minutes: when its latest release is newer than Formula/th-tool.rb;
 # - by hand: Actions → th-tool → Run workflow, with a version (or empty: the latest, if newer).
 # The formula is committed only after "brew install" and "brew test" pass on macOS (arm64, x64) and Linux (x64).
+# A system whose test gets no GitHub runner (it happens to macos-latest) gets a second try; then a run on the owner's
+# Mac counts (scripts/local-test.sh, a record on the branch local-tests), else the formula is committed with that
+# system "not tested", said in the summary and the release notes. A test that ran and failed always blocks
+# (scripts/test-gate.py, core-utils#282). A pull request runs check, formula and the tests, and commits nothing.
 name: th-tool
 
 on:
+  pull_request:
   schedule:
     - cron: "17,47 * * * *"
   workflow_dispatch:
@@ -19,7 +24,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: th-tool
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'th-tool' }}
   cancel-in-progress: false
 
 jobs:
@@ -27,15 +32,28 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
     env:
       GH_TOKEN: ${{ github.token }}
       WANTED: ${{ inputs.version }}
+      DRY_RUN: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v7
+      - name: The systems of the tests
+        id: matrix
+        run: |
+          echo 'matrix={"include":[{"runner":"macos-latest","target":"macos-arm64"},{"runner":"macos-15-intel","target":"macos-x64"},{"runner":"ubuntu-latest","target":"linux-x64"}]}' >> "$GITHUB_OUTPUT"
       - name: A newer release of th-tool-native?
         id: check
         run: |
           set -euo pipefail
+          if [ "$DRY_RUN" = true ]; then
+            VERSION=$(gh release view --repo krm-demo/th-tool-native --json tagName --jq .tagName)
+            echo "- pull request: th-tool $VERSION is tested, not committed" >> "$GITHUB_STEP_SUMMARY"
+            { echo "version=$VERSION"; echo "publish=false"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           published=$(sed -n 's/^  version "\(.*\)"$/\1/p' Formula/th-tool.rb 2>/dev/null || true)
           VERSION=${WANTED:-$(gh release view --repo krm-demo/th-tool-native --json tagName --jq .tagName 2>/dev/null || true)}
           echo "published here: ${published:-none}; to publish: ${VERSION:-none}"
@@ -48,7 +66,7 @@ jobs:
             echo "- th-tool $published is published: nothing newer" >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
           echo "- th-tool $VERSION: testing and publishing" >> "$GITHUB_STEP_SUMMARY"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          { echo "version=$VERSION"; echo "publish=true"; } >> "$GITHUB_OUTPUT"
 
   formula:
     needs: check
@@ -73,36 +91,78 @@ jobs:
   test:
     needs: [check, formula]
     name: test ${{ matrix.runner }}
-    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
-        runner: [macos-latest, macos-15-intel, ubuntu-latest]
+      matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
+    uses: ./.github/workflows/test.yml
+    with:
+      runner: ${{ matrix.runner }}
+      version: ${{ needs.check.outputs.version }}
+
+  # the systems whose test job got no GitHub runner get a second try
+  missing:
+    needs: [check, formula, test]
+    if: ${{ always() && needs.check.outputs.version && needs.formula.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      matrix: ${{ steps.missing.outputs.matrix }}
     env:
+      GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.check.outputs.version }}
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      HOMEBREW_NO_ENV_HINTS: 1
+      MATRIX: ${{ needs.check.outputs.matrix }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
         with:
-          name: formula
-      - name: brew install, brew test
-        run: |
-          set -euo pipefail
-          [ "$RUNNER_OS" = Linux ] && eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-          # a local tap with the new formula: the same "brew install <tap>/th-tool" as users do
-          brew tap-new --no-git krm-demo/check
-          cp th-tool.rb "$(brew --repository krm-demo/check)/Formula/"
-          brew install krm-demo/check/th-tool
-          brew test krm-demo/check/th-tool
-          th-tool --version
-          th-tool --version | head -1 | grep -F "th-tool $VERSION"
+          sparse-checkout: scripts
+          persist-credentials: false
+      - id: missing
+        run: python3 scripts/test-gate.py missing
+
+  retest:
+    needs: [check, missing]
+    if: ${{ always() && needs.missing.outputs.matrix }}
+    name: retest ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.missing.outputs.matrix) }}
+    uses: ./.github/workflows/test.yml
+    with:
+      runner: ${{ matrix.runner }}
+      version: ${{ needs.check.outputs.version }}
+
+  # system by system: tested on GitHub, on the owner's Mac, not tested (committed, said in the notes), or failed
+  tested:
+    needs: [check, formula, test, missing, retest]
+    if: ${{ always() && needs.check.outputs.version }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.gate.outputs.tested }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+      MATRIX: ${{ needs.check.outputs.matrix }}
+      BUILD_RESULT: ${{ needs.formula.result }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - id: gate
+        run: python3 scripts/test-gate.py gate
 
   commit:
-    needs: [check, test]
+    needs: [check, tested]
+    if: ${{ always() && needs.tested.result == 'success' && needs.check.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.check.outputs.version }}
+      TESTED: ${{ needs.tested.outputs.tested }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -118,7 +178,7 @@ jobs:
           if git diff --cached --quiet; then echo "Formula/th-tool.rb is already $VERSION"; exit 0; fi
           git commit -m "th-tool $VERSION"
           git push
-          echo "### th-tool $VERSION: brew install krm-demo/native/th-tool" >> "$GITHUB_STEP_SUMMARY"
+          { echo "### th-tool $VERSION: brew install krm-demo/native/th-tool"; echo; echo "Tested before publishing: $TESTED"; } >> "$GITHUB_STEP_SUMMARY"
 
       # A release per published version: who watches the releases of this repository gets an e-mail.
       - name: GitHub release th-tool-${{ env.VERSION }}
@@ -137,12 +197,14 @@ jobs:
           |---|---|
           | Install | `brew install krm-demo/native/th-tool` |
           | Update | `brew update && brew upgrade th-tool` |
-          | Tested before publishing | `brew install` and `brew test` on macOS arm64 (`macos-latest`), macOS x64 (`macos-15-intel`) and Linux x64 (`ubuntu-latest`) |
+          | Tested before publishing | `brew install` and `brew test`: @TESTED@ |
           | Binaries | https://github.com/krm-demo/th-tool-native/releases/tag/@VERSION@ |
           | Jars | https://central.sonatype.com/artifact/io.github.krm-demo/th-tool/@VERSION@ |
           | Run | @RUN_URL@ |
           NOTES
           sed -i -e 's/^          //' -e "s|@VERSION@|$VERSION|g" -e "s|@RUN_URL@|$RUN_URL|g" "$RUNNER_TEMP/notes.md"
+          # what the gate found, system by system (scripts/test-gate.py): no sed, the text has | and /
+          python3 -c 'import os,sys; p=sys.argv[1]; t=open(p).read().replace("@TESTED@", os.environ["TESTED"]); open(p,"w").write(t)' "$RUNNER_TEMP/notes.md"
           latest=$(printf '%s\n' "$VERSION" $(gh release list --json tagName --jq '.[].tagName' | sed -n 's/^th-tool-//p') | sort -V | tail -1)
           gh release create "$tag" --target "$(git rev-parse HEAD)" --title "th-tool $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" --latest="$([ "$latest" = "$VERSION" ] && echo true || echo false)"
